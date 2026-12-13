@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.VoteChoice
+import com.example.ui.components.DebateAvatarStage
 import com.example.ui.components.DebateMessageList
 import com.example.ui.components.EngineConfigPanel
 import com.example.ui.components.LiveDebatesSheet
@@ -490,6 +491,13 @@ private fun ArenaMainPane(
                 )
             }
         }
+
+        DebateAvatarStage(
+            aeternaName = uiState.aeterna.name,
+            novaName = uiState.nova.name,
+            aeterna = uiState.aeternaAvatar,
+            nova = uiState.novaAvatar
+        )
 
         // Main Debate Feed
         DebateMessageList(

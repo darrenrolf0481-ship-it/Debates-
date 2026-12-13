@@ -43,7 +43,8 @@ data class DebateMessage(
     val agentName: String,
     val role: MessageRole,
     val content: String,
-    val isStreaming: Boolean = false
+    val isStreaming: Boolean = false,
+    val performance: String = ""
 )
 
 data class VoiceOption(

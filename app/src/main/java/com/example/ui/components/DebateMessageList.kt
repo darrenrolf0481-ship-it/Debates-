@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.avatar.AvatarCues
 import com.example.model.AgentConfig
 import com.example.model.DebateDefaults
 import com.example.model.DebateMessage
@@ -481,7 +482,7 @@ private fun DebateMessageCard(
         ) {
             SelectionContainer {
                 Text(
-                    text = message.content,
+                    text = AvatarCues.visibleSpeech(message.content),
                     style = MaterialTheme.typography.bodyLarge,
                     color = bodyColor,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)

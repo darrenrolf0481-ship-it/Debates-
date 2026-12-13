@@ -78,4 +78,7 @@
     <string name="stop_debate_description">Stop debate</string>
     <string name="footer_summary_singular">%1$s opens, then alternates with %2$s for 1 round. Each agent sees the full transcript.</string>
     <string name="footer_summary_plural">%1$s opens, then alternates with %2$s for %3$d rounds. Each agent sees the full transcript.</string>
+
+    <string name="avatar_stage_label">Debaters control their own avatars</string>
+    <string name="avatar_debaters_description">%1$s is %2$s</string>
 </resources>

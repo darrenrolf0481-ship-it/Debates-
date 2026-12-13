@@ -4,6 +4,14 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.DebateAiRepository
+import com.example.avatar.AvatarCues
+import com.example.avatar.AvatarEmotion
+import com.example.avatar.AvatarGesture
+import com.example.avatar.AvatarPhase
+import com.example.avatar.AvatarScript
+import com.example.avatar.AvatarStageState
+import com.example.avatar.absorb
+import com.example.avatar.withAvatarControl
 import com.example.data.DebateFirestoreRepository
 import com.example.data.DebatePreferencesRepository
 import com.example.data.LiveDebate
@@ -28,6 +36,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private const val TAG = "DebateViewModel"
+private const val AVATAR_TURN_PREFIX =
+    "Control your own avatar before you speak: start with the [[avatar ...]] line and drop [[react:...]] beats where your body reacts. Those tags are removed before anyone reads or hears you.\n\n"
 
 data class DebateUiState(
     val currentUserId: String = "",
@@ -42,7 +52,9 @@ data class DebateUiState(
     val publicDebates: List<LiveDebate> = emptyList(),
     val activeDebate: LiveDebate? = null,
     val userVote: VoteChoice? = null,
-    val isVoting: Boolean = false
+    val isVoting: Boolean = false,
+    val aeternaAvatar: AvatarStageState = AvatarStageState.ready(MessageRole.AGENT_ONE),
+    val novaAvatar: AvatarStageState = AvatarStageState.ready(MessageRole.AGENT_TWO)
 ) {
     val isRunning: Boolean
         get() = status != DebateStatus.IDLE
@@ -92,7 +104,7 @@ class DebateViewModel(
 
         viewModelScope.launch {
             speechQueue.speakingId.collect { id ->
-                _uiState.update { it.copy(speakingMessageId = id) }
+                _uiState.update { state -> state.withVoicing(id) }
             }
         }
 
@@ -175,7 +187,7 @@ class DebateViewModel(
                     }
                     .collect { remoteMessages ->
                         _uiState.update { state ->
-                            if (state.isRunning) state else state.copy(messages = remoteMessages)
+                            if (state.isRunning) state else state.withRemoteTranscript(remoteMessages)
                         }
                     }
             }
@@ -191,7 +203,9 @@ class DebateViewModel(
                 activeDebate = existing,
                 userVote = null,
                 messages = emptyList(),
-                errorMessage = null
+                errorMessage = null,
+                aeternaAvatar = AvatarStageState.ready(MessageRole.AGENT_ONE),
+                novaAvatar = AvatarStageState.ready(MessageRole.AGENT_TWO)
             )
         }
         attachActiveDebateObservers(debateId = debateId, syncRemoteMessages = true)
@@ -285,23 +299,39 @@ class DebateViewModel(
     }
 
     fun toggleSpeakMessage(message: DebateMessage) {
+        if (message.role == MessageRole.MODERATOR) return
         if (_uiState.value.speakingMessageId == message.id) {
             speechQueue.stop()
-        } else {
-            val state = _uiState.value
-            val voiceId = if (message.role == MessageRole.AGENT_TWO) {
-                state.nova.voiceId
-            } else {
-                state.aeterna.voiceId
-            }
-            speechQueue.speakNow(
-                SpeechItem(
-                    id = message.id,
-                    text = message.content,
-                    voiceId = voiceId
-                )
-            )
+            return
         }
+        val script = AvatarCues.parse(message.performance.ifBlank { message.content })
+        _uiState.update { state ->
+            val replay = if (message.role == MessageRole.AGENT_TWO) {
+                state.novaAvatar.copy(appliedReactionCount = 0, directedThisTurn = false)
+                    .absorb(script, AvatarPhase.SPEAKING)
+            } else {
+                state.aeternaAvatar.copy(appliedReactionCount = 0, directedThisTurn = false)
+                    .absorb(script, AvatarPhase.SPEAKING)
+            }
+            if (message.role == MessageRole.AGENT_TWO) {
+                state.copy(novaAvatar = replay)
+            } else {
+                state.copy(aeternaAvatar = replay)
+            }
+        }
+        val state = _uiState.value
+        val voiceId = if (message.role == MessageRole.AGENT_TWO) {
+            state.nova.voiceId
+        } else {
+            state.aeterna.voiceId
+        }
+        speechQueue.speakNow(
+            SpeechItem(
+                id = message.id,
+                text = AvatarCues.visibleSpeech(message.content),
+                voiceId = voiceId
+            )
+        )
     }
 
     fun dismissError() {
@@ -319,7 +349,9 @@ class DebateViewModel(
                 activeDebate = null,
                 userVote = null,
                 messages = emptyList(),
-                errorMessage = null
+                errorMessage = null,
+                aeternaAvatar = AvatarStageState.ready(MessageRole.AGENT_ONE),
+                novaAvatar = AvatarStageState.ready(MessageRole.AGENT_TWO)
             )
         }
     }
@@ -330,7 +362,9 @@ class DebateViewModel(
         _uiState.update { state ->
             state.copy(
                 status = DebateStatus.IDLE,
-                messages = state.messages.map { it.copy(isStreaming = false) }
+                messages = state.messages.map { it.copy(isStreaming = false) },
+                aeternaAvatar = state.aeternaAvatar.settle(),
+                novaAvatar = state.novaAvatar.settle()
             )
         }
     }
@@ -358,7 +392,9 @@ class DebateViewModel(
                 userVote = null,
                 messages = listOf(topicMessage),
                 inputTopic = "",
-                errorMessage = null
+                errorMessage = null,
+                aeternaAvatar = AvatarStageState.ready(MessageRole.AGENT_ONE),
+                novaAvatar = AvatarStageState.ready(MessageRole.AGENT_TWO)
             )
         }
 
@@ -401,7 +437,7 @@ class DebateViewModel(
         }
         state.messages.forEach { message ->
             sb.append("**").append(message.agentName).append("**:\n")
-            sb.append(message.content).append("\n\n---\n\n")
+            sb.append(AvatarCues.visibleSpeech(message.content)).append("\n\n---\n\n")
         }
         return sb.toString()
     }
@@ -463,19 +499,29 @@ class DebateViewModel(
                     val opponent = if (isAgentOne) nova else aeterna
                     val role = if (isAgentOne) MessageRole.AGENT_ONE else MessageRole.AGENT_TWO
 
-                    _uiState.update {
-                        it.copy(
-                            status = if (isAgentOne) DebateStatus.RUNNING_AGENT_ONE else DebateStatus.RUNNING_AGENT_TWO
-                        )
+                    _uiState.update { state ->
+                        if (isAgentOne) {
+                            state.copy(
+                                status = DebateStatus.RUNNING_AGENT_ONE,
+                                aeternaAvatar = state.aeternaAvatar.beginTurn(),
+                                novaAvatar = state.novaAvatar.beginListening()
+                            )
+                        } else {
+                            state.copy(
+                                status = DebateStatus.RUNNING_AGENT_TWO,
+                                novaAvatar = state.novaAvatar.beginTurn(),
+                                aeternaAvatar = state.aeternaAvatar.beginListening()
+                            )
+                        }
                     }
 
                     val last = transcript.lastOrNull()
-                    val lastHalted = last != null && (
-                        last.content.trim().isEmpty() ||
-                            last.content.uppercase().contains("HALT")
+                    val lastSpoken = last?.let { AvatarCues.visibleSpeech(it.content) }
+                    val lastHalted = lastSpoken != null && (
+                        lastSpoken.isEmpty() || lastSpoken.uppercase().contains("HALT")
                         )
 
-                    val prompt = when {
+                    val promptBody = when {
                         transcript.isEmpty() ->
                             "The debate topic is: \"$topic\". Present your opening argument."
 
@@ -483,80 +529,107 @@ class DebateViewModel(
                             "The debate topic is: \"$topic\". The previous agent (${opponent.name}) halted or failed to respond. Recover the debate and provide your perspective."
 
                         else -> {
-                            val history = transcript.joinToString("\n\n") { "${it.agentName}: ${it.content}" }
+                            val history = transcript.joinToString("\n\n") {
+                                "${it.agentName}: ${AvatarCues.visibleSpeech(it.content)}"
+                            }
                             "The debate topic is: \"$topic\".\n\nTranscript so far:\n$history\n\nYou are ${agent.name}. Respond to ${opponent.name}'s latest points and advance your own position. Keep it focused."
                         }
                     }
+                    val prompt = AVATAR_TURN_PREFIX + promptBody
 
                     val messageId = "${System.currentTimeMillis()}-$turn"
-                    var insertedStreamingBubble = false
 
                     val finalText = aiRepo.generateResponse(
                         prompt = prompt,
-                        agent = agent,
+                        agent = agent.withAvatarControl(),
                         settings = _uiState.value.settings,
                         onStreamingChunk = { accumulated ->
-                            if (accumulated.isNotEmpty()) {
-                                val streamingMsg = DebateMessage(
-                                    id = messageId,
-                                    agentName = agent.name,
-                                    role = role,
-                                    content = accumulated,
-                                    isStreaming = true
-                                )
-                                if (!insertedStreamingBubble) {
-                                    insertedStreamingBubble = true
-                                    _uiState.update { it.copy(messages = it.messages + streamingMsg) }
+                            val script = AvatarCues.parse(accumulated)
+                            val phase = when {
+                                accumulated.isEmpty() -> AvatarPhase.THINKING
+                                script.hasCue || script.speech.length >= 40 -> AvatarPhase.SPEAKING
+                                else -> AvatarPhase.THINKING
+                            }
+                            val speech = script.speech
+                            _uiState.update { state ->
+                                val staged = state.withPerformance(isAgentOne, script, phase)
+                                if (speech.isEmpty()) {
+                                    staged
                                 } else {
-                                    _uiState.update { state ->
-                                        state.copy(
-                                            messages = state.messages.map { existing ->
+                                    val streamingMsg = DebateMessage(
+                                        id = messageId,
+                                        agentName = agent.name,
+                                        role = role,
+                                        content = speech,
+                                        isStreaming = true,
+                                        performance = accumulated
+                                    )
+                                    val exists = staged.messages.any { it.id == messageId }
+                                    staged.copy(
+                                        messages = if (exists) {
+                                            staged.messages.map { existing ->
                                                 if (existing.id == messageId) streamingMsg else existing
                                             }
-                                        )
-                                    }
+                                        } else {
+                                            staged.messages + streamingMsg
+                                        }
+                                    )
                                 }
                             }
                         }
                     )
 
+                    val finalScript = AvatarCues.parse(finalText)
+                    val speech = finalScript.speech
                     val finalizedMsg = DebateMessage(
                         id = messageId,
                         agentName = agent.name,
                         role = role,
-                        content = finalText,
-                        isStreaming = false
+                        content = speech,
+                        isStreaming = false,
+                        performance = finalText
                     )
 
                     transcript.add(finalizedMsg)
-                    if (!insertedStreamingBubble) {
-                        _uiState.update { it.copy(messages = it.messages + finalizedMsg) }
+                    val finalPhase = if (speech.isBlank() && !finalScript.hasCue) {
+                        AvatarPhase.THINKING
                     } else {
-                        _uiState.update { state ->
-                            state.copy(
-                                messages = state.messages.map { existing ->
-                                    if (existing.id == messageId) finalizedMsg else existing
+                        AvatarPhase.SPEAKING
+                    }
+                    _uiState.update { state ->
+                        val staged = state.withPerformance(isAgentOne, finalScript, finalPhase)
+                        if (speech.isEmpty()) {
+                            staged.copy(messages = staged.messages.filterNot { it.id == messageId })
+                        } else {
+                            val exists = staged.messages.any { it.id == messageId }
+                            staged.copy(
+                                messages = if (exists) {
+                                    staged.messages.map { existing ->
+                                        if (existing.id == messageId) finalizedMsg else existing
+                                    }
+                                } else {
+                                    staged.messages + finalizedMsg
                                 }
                             )
                         }
                     }
 
                     val persistedDebateId = debateId
-                    if (persistedDebateId != null && finalText.isNotBlank()) {
+                    if (persistedDebateId != null && speech.isNotBlank()) {
                         firestoreRepo.appendMessage(
                             debateId = persistedDebateId,
                             agentName = agent.name,
                             role = role,
-                            content = finalText,
+                            content = finalText.trim(),
                             turnIndex = startingTurnIndex + turn
                         )
                     }
 
-                    if (_uiState.value.settings.voiceEnabled && finalText.isNotBlank()) {
+                    if (_uiState.value.settings.voiceEnabled && speech.isNotBlank()) {
                         speechQueue.enqueue(
                             SpeechItem(
                                 id = finalizedMsg.id,
-                                text = finalText,
+                                text = speech,
                                 voiceId = agent.voiceId
                             )
                         )
@@ -579,11 +652,108 @@ class DebateViewModel(
                 _uiState.update { state ->
                     state.copy(
                         status = DebateStatus.IDLE,
-                        messages = state.messages.map { it.copy(isStreaming = false) }
+                        messages = state.messages.map { it.copy(isStreaming = false) },
+                        aeternaAvatar = state.aeternaAvatar.settle(),
+                        novaAvatar = state.novaAvatar.settle()
                     )
                 }
             }
         }
+    }
+
+    private fun DebateUiState.withPerformance(
+        isAgentOne: Boolean,
+        script: AvatarScript,
+        phase: AvatarPhase
+    ): DebateUiState {
+        return if (isAgentOne) {
+            copy(aeternaAvatar = aeternaAvatar.absorb(script, phase))
+        } else {
+            copy(novaAvatar = novaAvatar.absorb(script, phase))
+        }
+    }
+
+    private fun DebateUiState.withRemoteTranscript(remoteMessages: List<DebateMessage>): DebateUiState {
+        val cleaned = remoteMessages.map { message ->
+            val speech = AvatarCues.visibleSpeech(message.content)
+            val raw = message.content
+            message.copy(
+                content = speech,
+                performance = if (raw.trim() != speech) raw else message.performance
+            )
+        }
+        val one = cleaned.lastOrNull { it.role == MessageRole.AGENT_ONE }
+        val two = cleaned.lastOrNull { it.role == MessageRole.AGENT_TWO }
+        return copy(
+            messages = cleaned,
+            aeternaAvatar = if (one != null) {
+                playTranscript(aeternaAvatar, one, MessageRole.AGENT_ONE)
+            } else {
+                aeternaAvatar
+            },
+            novaAvatar = if (two != null) {
+                playTranscript(novaAvatar, two, MessageRole.AGENT_TWO)
+            } else {
+                novaAvatar
+            }
+        )
+    }
+
+    private fun playTranscript(
+        stage: AvatarStageState,
+        message: DebateMessage,
+        role: MessageRole
+    ): AvatarStageState {
+        if (message.id == stage.sourceMessageId) return stage
+        val script = AvatarCues.parse(message.performance.ifBlank { message.content })
+        return AvatarStageState.ready(role)
+            .copy(voicing = stage.voicing)
+            .absorb(script, AvatarPhase.IDLE)
+            .copy(
+                sourceMessageId = message.id,
+                phase = AvatarPhase.IDLE,
+                voicing = stage.voicing
+            )
+    }
+
+    private fun DebateUiState.withVoicing(id: String?): DebateUiState {
+        val onePreview = id != null && id == "preview-${aeterna.name}"
+        val twoPreview = id != null && id == "preview-${nova.name}"
+        val oneVoicing = id != null && (
+            onePreview || messages.any { it.id == id && it.role == MessageRole.AGENT_ONE }
+            )
+        val twoVoicing = id != null && (
+            twoPreview || messages.any { it.id == id && it.role == MessageRole.AGENT_TWO }
+            )
+        var one = aeternaAvatar.copy(voicing = oneVoicing)
+        var two = novaAvatar.copy(voicing = twoVoicing)
+        if (onePreview && !aeternaAvatar.voicing) {
+            one = one.copy(
+                phase = AvatarPhase.SPEAKING,
+                burst = AvatarGesture.RAISE,
+                burstEmotion = AvatarEmotion.CONFIDENT,
+                burstSerial = one.burstSerial + 1,
+                reactionLabel = "Hand raised"
+            )
+        } else if (oneVoicing && status == DebateStatus.IDLE) {
+            one = one.copy(phase = AvatarPhase.SPEAKING)
+        } else if (!oneVoicing && aeternaAvatar.voicing && status == DebateStatus.IDLE) {
+            one = one.settle().copy(voicing = false)
+        }
+        if (twoPreview && !novaAvatar.voicing) {
+            two = two.copy(
+                phase = AvatarPhase.SPEAKING,
+                burst = AvatarGesture.RAISE,
+                burstEmotion = AvatarEmotion.AMUSED,
+                burstSerial = two.burstSerial + 1,
+                reactionLabel = "Hand raised"
+            )
+        } else if (twoVoicing && status == DebateStatus.IDLE) {
+            two = two.copy(phase = AvatarPhase.SPEAKING)
+        } else if (!twoVoicing && novaAvatar.voicing && status == DebateStatus.IDLE) {
+            two = two.settle().copy(voicing = false)
+        }
+        return copy(speakingMessageId = id, aeternaAvatar = one, novaAvatar = two)
     }
 
     override fun onCleared() {
