@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-debatear-2d286ceb-fb94-44cd-bb52-59144cac2994</string>
+    <string name="recaptcha_site_key" translatable="false">6LdjuEYuAAAAAAmJDLJ_OU6nq-9xss2IacXGqaJo</string>
+</resources>

@@ -1,0 +1,170 @@
+{
+  "entities": {
+    "Debate": {
+      "title": "Debate",
+      "description": "A live synthetic debate session with real-time aggregate vote tallies for both debating AI agents.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who created the debate."
+        },
+        "topic": {
+          "type": "string",
+          "description": "The debate motion or topic prompt (1 to 500 characters)."
+        },
+        "agentOneName": {
+          "type": "string",
+          "description": "Display name of Agent 1 (e.g., AETERNA)."
+        },
+        "agentTwoName": {
+          "type": "string",
+          "description": "Display name of Agent 2 (e.g., NOVA)."
+        },
+        "agentOneVotes": {
+          "type": "integer",
+          "description": "Live aggregate vote count for Agent 1."
+        },
+        "agentTwoVotes": {
+          "type": "integer",
+          "description": "Live aggregate vote count for Agent 2."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "private"],
+          "description": "Visibility of the debate room for live audience voting."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "closed"],
+          "description": "Voting status of the debate; closed locks further vote changes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp populated via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp populated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "ownerId",
+        "topic",
+        "agentOneName",
+        "agentTwoName",
+        "agentOneVotes",
+        "agentTwoVotes",
+        "visibility",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DebateVote": {
+      "title": "DebateVote",
+      "description": "An authenticated user's single ballot for a debate, keyed by their UID.",
+      "type": "object",
+      "properties": {
+        "debateId": {
+          "type": "string",
+          "description": "Parent debate document ID."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Authenticated voter UID matching the document ID."
+        },
+        "choice": {
+          "type": "string",
+          "enum": ["agent_one", "agent_two"],
+          "description": "The agent the user voted for."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp populated via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp populated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "debateId",
+        "userId",
+        "choice",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DebateMessageRecord": {
+      "title": "DebateMessageRecord",
+      "description": "An individual persisted turn in a debate transcript.",
+      "type": "object",
+      "properties": {
+        "debateId": {
+          "type": "string",
+          "description": "Parent debate document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Denormalized debate owner UID."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "private"],
+          "description": "Denormalized visibility from parent debate for zero-lookup list queries."
+        },
+        "agentName": {
+          "type": "string",
+          "description": "Speaker name (Moderator, AETERNA, NOVA, etc.)."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["MODERATOR", "AGENT_ONE", "AGENT_TWO"],
+          "description": "Role of the speaker."
+        },
+        "content": {
+          "type": "string",
+          "description": "Argument text content."
+        },
+        "turnIndex": {
+          "type": "integer",
+          "description": "Sequential zero-based turn order in the debate."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp populated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "debateId",
+        "ownerId",
+        "visibility",
+        "agentName",
+        "role",
+        "content",
+        "turnIndex",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/debates/{debateId}": {
+      "schema": { "$ref": "#/entities/Debate" },
+      "description": "Top-level debates collection holding metadata and real-time aggregate vote counts."
+    },
+    "/debates/{debateId}/votes/{voterId}": {
+      "schema": { "$ref": "#/entities/DebateVote" },
+      "description": "Per-user vote records ensuring one atomic vote per authenticated user per debate."
+    },
+    "/debates/{debateId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DebateMessageRecord" },
+      "description": "Persisted transcript messages for each debate room."
+    }
+  }
+}

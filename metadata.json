@@ -1,0 +1,6 @@
+{
+  "name": "Debate Arena",
+  "description": "An AI agent debate arena with dual personality configuration, supporting Gemini AI, OpenRouter, Ollama, text-to-speech playback, and Markdown export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,273 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all unspecified paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidDebate(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 500 &&
+        data.agentOneName is string && data.agentOneName.size() >= 1 && data.agentOneName.size() <= 40 &&
+        data.agentTwoName is string && data.agentTwoName.size() >= 1 && data.agentTwoName.size() <= 40 &&
+        data.agentOneVotes is int && data.agentOneVotes >= 0 &&
+        data.agentTwoVotes is int && data.agentTwoVotes >= 0 &&
+        data.visibility in ['public', 'private'] &&
+        data.status in ['open', 'closed'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVote(data, debateId, voterId) {
+      return data.debateId is string && data.debateId == debateId &&
+        data.userId is string && data.userId == voterId &&
+        data.choice in ['agent_one', 'agent_two'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDebateMessage(data, debateId) {
+      return data.debateId is string && data.debateId == debateId &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.visibility in ['public', 'private'] &&
+        data.agentName is string && data.agentName.size() >= 1 && data.agentName.size() <= 40 &&
+        data.role in ['MODERATOR', 'AGENT_ONE', 'AGENT_TWO'] &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 20000 &&
+        data.turnIndex is int && data.turnIndex >= 0 && data.turnIndex <= 1000 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    // --- ATOMIC VOTING HELPERS ---
+    function voteDocPath(debateId) {
+      return /databases/$(database)/documents/debates/$(debateId)/votes/$(request.auth.uid);
+    }
+
+    function debateDocPath(debateId) {
+      return /databases/$(database)/documents/debates/$(debateId);
+    }
+
+    function isOwnerStatusUpdate() {
+      return existing().ownerId == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+    }
+
+    function isValidVoteDelta(debateId) {
+      let vp = voteDocPath(debateId);
+      return (
+        // New vote cast
+        (!exists(vp) && existsAfter(vp) && (
+          (getAfter(vp).data.choice == 'agent_one' &&
+            incoming().agentOneVotes == existing().agentOneVotes + 1 &&
+            incoming().agentTwoVotes == existing().agentTwoVotes) ||
+          (getAfter(vp).data.choice == 'agent_two' &&
+            incoming().agentTwoVotes == existing().agentTwoVotes + 1 &&
+            incoming().agentOneVotes == existing().agentOneVotes)
+        )) ||
+        // Existing vote switched
+        (exists(vp) && existsAfter(vp) && (
+          (get(vp).data.choice == 'agent_one' &&
+            getAfter(vp).data.choice == 'agent_two' &&
+            incoming().agentOneVotes == existing().agentOneVotes - 1 &&
+            incoming().agentTwoVotes == existing().agentTwoVotes + 1) ||
+          (get(vp).data.choice == 'agent_two' &&
+            getAfter(vp).data.choice == 'agent_one' &&
+            incoming().agentTwoVotes == existing().agentTwoVotes - 1 &&
+            incoming().agentOneVotes == existing().agentOneVotes + 1)
+        )) ||
+        // Existing vote withdrawn
+        (exists(vp) && !existsAfter(vp) && (
+          (get(vp).data.choice == 'agent_one' &&
+            incoming().agentOneVotes == existing().agentOneVotes - 1 &&
+            incoming().agentTwoVotes == existing().agentTwoVotes) ||
+          (get(vp).data.choice == 'agent_two' &&
+            incoming().agentTwoVotes == existing().agentTwoVotes - 1 &&
+            incoming().agentOneVotes == existing().agentOneVotes)
+        ))
+      );
+    }
+
+    function isAtomicVoteTallyUpdate(debateId) {
+      return (existing().visibility == 'public' || existing().ownerId == request.auth.uid) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['agentOneVotes', 'agentTwoVotes', 'updatedAt']) &&
+        isValidVoteDelta(debateId);
+    }
+
+    function isParentTallySyncedOnCreate(debateId, choice) {
+      let beforeDebate = get(debateDocPath(debateId)).data;
+      let afterDebate = getAfter(debateDocPath(debateId)).data;
+      return (choice == 'agent_one' &&
+          afterDebate.agentOneVotes == beforeDebate.agentOneVotes + 1 &&
+          afterDebate.agentTwoVotes == beforeDebate.agentTwoVotes) ||
+        (choice == 'agent_two' &&
+          afterDebate.agentTwoVotes == beforeDebate.agentTwoVotes + 1 &&
+          afterDebate.agentOneVotes == beforeDebate.agentOneVotes);
+    }
+
+    function isParentTallySyncedOnSwitch(debateId, oldChoice, newChoice) {
+      let beforeDebate = get(debateDocPath(debateId)).data;
+      let afterDebate = getAfter(debateDocPath(debateId)).data;
+      return (oldChoice == 'agent_one' && newChoice == 'agent_two' &&
+          afterDebate.agentOneVotes == beforeDebate.agentOneVotes - 1 &&
+          afterDebate.agentTwoVotes == beforeDebate.agentTwoVotes + 1) ||
+        (oldChoice == 'agent_two' && newChoice == 'agent_one' &&
+          afterDebate.agentTwoVotes == beforeDebate.agentTwoVotes - 1 &&
+          afterDebate.agentOneVotes == beforeDebate.agentOneVotes + 1);
+    }
+
+    function isParentTallySyncedOnDelete(debateId, oldChoice) {
+      let beforeDebate = get(debateDocPath(debateId)).data;
+      let afterDebate = getAfter(debateDocPath(debateId)).data;
+      return (oldChoice == 'agent_one' &&
+          afterDebate.agentOneVotes == beforeDebate.agentOneVotes - 1 &&
+          afterDebate.agentTwoVotes == beforeDebate.agentTwoVotes) ||
+        (oldChoice == 'agent_two' &&
+          afterDebate.agentTwoVotes == beforeDebate.agentTwoVotes - 1 &&
+          afterDebate.agentOneVotes == beforeDebate.agentOneVotes);
+    }
+
+    // --- COLLECTIONS ---
+    match /debates/{debateId} {
+      allow get: if isSignedIn() &&
+        isValidId(debateId) &&
+        (existing().visibility == 'public' || existing().ownerId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+        (existing().visibility == 'public' || existing().ownerId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(debateId) &&
+        isValidDebate(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().agentOneVotes == 0 &&
+        incoming().agentTwoVotes == 0 &&
+        incoming().status == 'open' &&
+        incoming().keys().hasAll([
+          'ownerId', 'topic', 'agentOneName', 'agentTwoName',
+          'agentOneVotes', 'agentTwoVotes', 'visibility', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'topic', 'agentOneName', 'agentTwoName',
+          'agentOneVotes', 'agentTwoVotes', 'visibility', 'status',
+          'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isValidId(debateId) &&
+        isValidDebate(incoming()) &&
+        existing().status == 'open' &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        (isOwnerStatusUpdate() || isAtomicVoteTallyUpdate(debateId));
+
+      allow delete: if isSignedIn() &&
+        isValidId(debateId) &&
+        existing().ownerId == request.auth.uid;
+
+      // Per-user votes subcollection (1 vote per authenticated UID per debate)
+      match /votes/{voterId} {
+        allow get: if isSignedIn() &&
+          isValidId(debateId) &&
+          isValidId(voterId) &&
+          request.auth.uid == voterId;
+
+        allow list: if false;
+
+        allow create: if isSignedIn() &&
+          isValidId(debateId) &&
+          isValidId(voterId) &&
+          request.auth.uid == voterId &&
+          isValidVote(incoming(), debateId, voterId) &&
+          incoming().keys().hasAll(['debateId', 'userId', 'choice', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['debateId', 'userId', 'choice', 'createdAt', 'updatedAt']) &&
+          exists(debateDocPath(debateId)) &&
+          get(debateDocPath(debateId)).data.status == 'open' &&
+          (get(debateDocPath(debateId)).data.visibility == 'public' ||
+            get(debateDocPath(debateId)).data.ownerId == request.auth.uid) &&
+          isParentTallySyncedOnCreate(debateId, incoming().choice);
+
+        allow update: if isSignedIn() &&
+          isValidId(debateId) &&
+          isValidId(voterId) &&
+          request.auth.uid == voterId &&
+          isValidVote(incoming(), debateId, voterId) &&
+          incoming().debateId == existing().debateId &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().choice != existing().choice &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['choice', 'updatedAt']) &&
+          exists(debateDocPath(debateId)) &&
+          get(debateDocPath(debateId)).data.status == 'open' &&
+          isParentTallySyncedOnSwitch(debateId, existing().choice, incoming().choice);
+
+        allow delete: if isSignedIn() &&
+          isValidId(debateId) &&
+          isValidId(voterId) &&
+          request.auth.uid == voterId &&
+          exists(debateDocPath(debateId)) &&
+          get(debateDocPath(debateId)).data.status == 'open' &&
+          isParentTallySyncedOnDelete(debateId, existing().choice);
+      }
+
+      // Persisted debate transcript turns
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+          isValidId(debateId) &&
+          isValidId(messageId) &&
+          (existing().visibility == 'public' || existing().ownerId == request.auth.uid);
+
+        allow list: if isSignedIn() &&
+          (existing().visibility == 'public' || existing().ownerId == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+          isValidId(debateId) &&
+          isValidId(messageId) &&
+          isValidDebateMessage(incoming(), debateId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().keys().hasAll([
+            'debateId', 'ownerId', 'visibility', 'agentName',
+            'role', 'content', 'turnIndex', 'createdAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'debateId', 'ownerId', 'visibility', 'agentName',
+            'role', 'content', 'turnIndex', 'createdAt'
+          ]) &&
+          exists(debateDocPath(debateId)) &&
+          get(debateDocPath(debateId)).data.ownerId == request.auth.uid &&
+          incoming().visibility == get(debateDocPath(debateId)).data.visibility;
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+          isValidId(debateId) &&
+          isValidId(messageId) &&
+          existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

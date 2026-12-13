@@ -1,0 +1,81 @@
+<resources>
+    <string name="app_name">Debate Arena</string>
+    <string name="arena_title">Synthetic Debate Arena</string>
+    <string name="engine_title">Debate Engine</string>
+    <string name="toggle_engine_settings">Toggle debate engine settings</string>
+    <string name="close_engine_settings">Close debate engine settings</string>
+    <string name="reset_defaults">Reset defaults</string>
+
+    <string name="auth_subtitle">Sign in with Google to run AI debates, cast real-time votes, and follow live score tallies.</string>
+    <string name="auth_feature_agents">Dual AI Debaters</string>
+    <string name="auth_feature_voting">Live Voting Tallies</string>
+    <string name="auth_sign_in_google">Sign in with Google</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="account_section">Account</string>
+    <string name="sign_out_label">Sign out</string>
+
+    <string name="live_polls_label">Polls</string>
+    <string name="live_polls_sheet_title">Live Debate Polls</string>
+    <string name="live_polls_empty">No live debates yet. Start a debate below to open the first poll.</string>
+    <string name="new_debate_label">New Debate</string>
+    <string name="live_poll_badge">LIVE POLL</string>
+    <string name="poll_closed_badge">POLL CLOSED</string>
+    <string name="close_poll_action">Close Poll</string>
+    <string name="vote_for_agent">Vote %1$s</string>
+    <string name="voted_for_agent">Voted %1$s</string>
+    <string name="vote_count_singular">1 vote</string>
+    <string name="vote_count_plural">%1$d votes</string>
+    <string name="vote_hint_open">Tap an agent to vote • Tap again to withdraw</string>
+    <string name="vote_hint_closed">Voting is closed — final score tally locked</string>
+
+    <string name="voice_label">Voice</string>
+    <string name="voice_on_description">Voices on, tap to mute</string>
+    <string name="voice_off_description">Voices off, tap to auto-speak replies</string>
+    <string name="export_label">Export</string>
+    <string name="export_save_markdown">Save Markdown (.md)</string>
+    <string name="export_share_transcript">Share transcript</string>
+    <string name="export_saved_toast">Transcript saved</string>
+    <string name="export_failed_toast">Could not save transcript</string>
+    <string name="clear_label">Clear</string>
+    <string name="clear_debate_description">Clear current debate stage</string>
+
+    <string name="section_environment_slots">Environment Slots</string>
+    <string name="firebase_ai_ready_title">Gemini via Firebase AI Logic</string>
+    <string name="firebase_ai_ready_subtitle">Active out of the box — no Google API key required.</string>
+    <string name="openrouter_api_key_label">OpenRouter API Key</string>
+    <string name="openrouter_api_key_placeholder">sk-or-v1-…</string>
+    <string name="ollama_base_url_label">Ollama Base URL</string>
+    <string name="ollama_base_url_placeholder">http://10.0.2.2:11434</string>
+    <string name="rounds_label">Rounds per debate (turns each)</string>
+    <string name="decrease_rounds">Decrease rounds</string>
+    <string name="increase_rounds">Increase rounds</string>
+    <string name="toggle_key_visibility">Toggle API key visibility</string>
+
+    <string name="agent_provider_label">Provider</string>
+    <string name="agent_model_label">Model ID</string>
+    <string name="agent_model_placeholder">Enter model ID</string>
+    <string name="agent_voice_label">Voice</string>
+    <string name="agent_preview_voice">Preview agent voice</string>
+    <string name="agent_system_prompt_label">System Prompt</string>
+
+    <string name="empty_arena_headline">Spark a Synthetic Debate</string>
+    <string name="empty_arena_subtitle">Configure both agents in the Engine panel, or tap a topic below to open a live debate with real-time voting.</string>
+    <string name="empty_arena_open_engine">Configure Agents</string>
+    <string name="quick_topics_label">Suggested Motions</string>
+    <string name="vs_badge">VS</string>
+
+    <string name="computing_suffix">%1$s IS COMPUTING…</string>
+    <string name="system_error_prefix">System Error:</string>
+    <string name="dismiss_error">Dismiss error</string>
+    <string name="speak_message_description">Speak this message</string>
+    <string name="stop_speaking_description">Stop speaking</string>
+
+    <string name="continue_debate_singular">Continue debate (1 more round)</string>
+    <string name="continue_debate_plural">Continue debate (%1$d more rounds)</string>
+
+    <string name="topic_input_placeholder">Inject a prompt or topic to start the debate…</string>
+    <string name="start_debate_description">Start debate</string>
+    <string name="stop_debate_description">Stop debate</string>
+    <string name="footer_summary_singular">%1$s opens, then alternates with %2$s for 1 round. Each agent sees the full transcript.</string>
+    <string name="footer_summary_plural">%1$s opens, then alternates with %2$s for %3$d rounds. Each agent sees the full transcript.</string>
+</resources>
